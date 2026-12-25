@@ -1,0 +1,7 @@
+*{box-sizing:border-box}body{margin:0;background:#02060d;color:#cfe9ff;font-family:system-ui,sans-serif;overflow:hidden}
+#sphere{position:fixed;inset:0;width:100%;height:100%}
+#hud{position:fixed;inset:auto 0 0 0;text-align:center;padding:16px;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+h1{letter-spacing:.5em;font-weight:300;margin:0;font-size:20px}#state{color:#7fd4ff}#caption{min-height:24px;font-size:18px}
+button{background:#06283d;color:#cfe9ff;border:1px solid #1b6f9e;border-radius:999px;padding:12px 22px;font-size:16px;cursor:pointer}
+input{padding:12px;border-radius:999px;border:1px solid #1b6f9e;background:#04121f;color:#fff;width:min(70vw,420px)}
+.hint{opacity:.6;font-size:13px}#timers{font-size:22px;color:#ffd97f;min-height:28px}
