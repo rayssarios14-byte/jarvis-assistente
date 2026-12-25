@@ -49,26 +49,55 @@ assert.strictEqual(r.status, 204);
 
 console.log('worker tests OK (mock, sem chave real)');
 
-// memória vai no systemInstruction; pesquisa usa grounding e devolve fontes
+// memória vai no systemInstruction; pesquisa Bing News RSS injeta contexto e devolve fontes
+const RSS = `<?xml version="1.0"?><rss><channel>
+<item><title>Dólar &amp; mercado hoje</title><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fexemplo.com%2fa</link><description>Cotação &lt;b&gt;atual&lt;/b&gt; do dólar.</description></item>
+<item><title><![CDATA[Segunda notícia]]></title><link>https://exemplo.com/b</link><description>Resumo dois.</description></item>
+</channel></rss>`;
 const mockSearch = async (url, opts) => {
+  if (url.includes('bing.com/news/search')) {
+    assert.ok(url.includes('format=rss'));
+    assert.ok(decodeURIComponent(url).includes('pesquise dólar'));
+    return new Response(RSS, { status: 200, headers: { 'Content-Type': 'application/rss+xml' } });
+  }
+  assert.ok(url.includes('generativelanguage.googleapis.com'));
   const sent = JSON.parse(opts.body);
   assert.ok(sent.systemInstruction.parts[0].text.includes('moro em Rio Largo'));
-  assert.deepStrictEqual(sent.tools, [{ google_search: {} }]);
-  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Com fonte.' }] },
-    groundingMetadata: { groundingChunks: [{ web: { uri: 'https://exemplo.com/a', title: 'Exemplo' } }] } }] }), { status: 200 });
+  assert.ok(sent.systemInstruction.parts[0].text.includes('[1] Dólar & mercado hoje'));
+  assert.ok(sent.systemInstruction.parts[0].text.includes('cite as fontes'));
+  assert.strictEqual(sent.tools, undefined);
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Com fonte [1].' }] } }] }), { status: 200 });
 };
 r = await handleChat(req({ message: 'pesquise dólar', memory: ['moro em Rio Largo'], search: true }), env, mockSearch);
 assert.strictEqual(r.status, 200);
 const sj = await r.json();
 assert.strictEqual(sj.searched, true);
-assert.strictEqual(sj.sources[0].url, 'https://exemplo.com/a');
-// grounding falhando cai para chamada sem ferramenta
-let calls = 0;
-const mockFallback = async (url, opts) => { calls++;
-  if (calls === 1) return new Response('{}', { status: 400 });
-  assert.strictEqual(JSON.parse(opts.body).tools, undefined);
-  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Sem fonte.' }] } }] }), { status: 200 }); };
+assert.strictEqual(sj.sources.length, 2);
+assert.strictEqual(sj.sources[0].url, 'https://exemplo.com/a'); // URL real extraída do apiclick
+assert.strictEqual(sj.sources[0].title, 'Dólar & mercado hoje');
+// Bing falhando/sem itens: fallback honesto, sem fontes, searched:false
+const mockFallback = async (url, opts) => {
+  if (url.includes('bing.com')) return new Response('<rss><channel></channel></rss>', { status: 200 });
+  const sent = JSON.parse(opts.body);
+  assert.ok(sent.systemInstruction.parts[0].text.includes('nenhuma fonte atual'));
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Sem fonte atual.' }] } }] }), { status: 200 });
+};
 r = await handleChat(req({ message: 'pesquise x', search: true }), env, mockFallback);
 assert.strictEqual(r.status, 200);
+const fj = await r.json();
+assert.strictEqual(fj.searched, false);
+assert.deepStrictEqual(fj.sources, []);
+// Bing fora do ar também não quebra a conversa
+r = await handleChat(req({ message: 'pesquise y', search: true }), env, async (url) => {
+  if (url.includes('bing.com')) throw new Error('rede');
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Ok.' }] } }] }), { status: 200 });
+});
+assert.strictEqual(r.status, 200);
 assert.strictEqual((await r.json()).searched, false);
-console.log('worker search/memory tests OK');
+// sem search: Bing nem é chamado
+r = await handleChat(req({ message: 'Oi, Jarvis' }), env, async (url, opts) => {
+  assert.ok(!url.includes('bing.com'));
+  return mockOk(url, opts);
+});
+assert.strictEqual((await r.json()).searched, false);
+console.log('worker search/memory tests OK (Bing News RSS)');

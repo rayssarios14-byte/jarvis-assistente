@@ -1,7 +1,7 @@
 // Cérebro do Jarvis — Cloudflare Worker (plano gratuito).
 // Chave SÓ no secret GEMINI_API_KEY. Modelo via GEMINI_MODEL (painel).
-// Pesquisa: google_search grounding do próprio Gemini (sem chave nova);
-// se o grounding falhar, tenta sem ferramenta e avisa sem fontes.
+// Pesquisa: Bing News RSS gratuito (grounding Gemini falhou ao vivo);
+// sem itens, responde sem fontes e searched:false (fallback honesto).
 const ALLOWED_ORIGIN = 'https://rayssarios14-byte.github.io';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_MESSAGE = 2000, MAX_HISTORY = 10, MAX_HISTORY_CHARS = 6000;
@@ -20,6 +20,27 @@ function cleanHistory(h){if(!Array.isArray(h))return[];let total=0;const out=[];
     out.push({role:item.role==='model'?'model':'user',parts:[{text}]});}return out;}
 function cleanMemory(m){if(!Array.isArray(m))return[];
   return m.filter(x=>typeof x==='string').map(x=>x.slice(0,300)).slice(-20);}
+
+function decodeXml(t){return String(t||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1')
+  .replace(/<[^>]+>/g,' ').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(+n))
+  .replace(/&#x([0-9a-f]+);/gi,(_,n)=>String.fromCodePoint(parseInt(n,16)))
+  .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>')
+  .replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();}
+function tag(item,name){const m=item.match(new RegExp('<'+name+'[^>]*>([\\s\\S]*?)</'+name+'>','i'));return m?decodeXml(m[1]):'';}
+function realUrl(link){try{const u=new URL(link);const dest=u.searchParams.get('url');
+  if(dest&&/^https?:\/\//i.test(dest))return dest;}catch{} return link;}
+export function parseBingRss(xml){const out=[];const seen=new Set();
+  for(const m of String(xml||'').matchAll(/<item[\s>][\s\S]*?<\/item>/gi)){
+    const title=tag(m[0],'title'),url=realUrl(tag(m[0],'link')),description=tag(m[0],'description').slice(0,500);
+    if(!title||!/^https?:\/\//i.test(url)||seen.has(url))continue;seen.add(url);
+    out.push({title:title.slice(0,200),url,description});if(out.length>=5)break;}
+  return out;}
+async function searchBing(query,fetchImpl){
+  const url='https://www.bing.com/news/search?q='+encodeURIComponent(query)+'&format=rss&mkt=pt-BR';
+  const opts={headers:{'User-Agent':'Mozilla/5.0 (compatible; Jarvis/1.0)','Accept':'application/rss+xml, text/xml'}};
+  try{opts.signal=AbortSignal.timeout(8000);}catch{}
+  const resp=await fetchImpl(url,opts);if(!resp.ok)throw new Error('bing '+resp.status);
+  return parseBingRss(await resp.text());}
 export async function handleChat(request, env, fetchImpl = fetch) {
   const origin = request.headers.get('Origin') || '';
   if (origin !== ALLOWED_ORIGIN) return json({error:'Origem não autorizada.'},403,origin);
@@ -36,19 +57,21 @@ export async function handleChat(request, env, fetchImpl = fetch) {
   if(message.length>MAX_MESSAGE) return json({error:'Mensagem muito longa (máx. 2000 caracteres).'},413,origin);
   const model=(env.GEMINI_MODEL||DEFAULT_MODEL).replace(/[^a-zA-Z0-9._-]/g,'');
   const memory=cleanMemory(body.memory);
-  const system=PERSONALITY+(memory.length?'\nMemória do usuário:\n- '+memory.join('\n- '):'');
-  const contents=[...cleanHistory(body.history),{role:'user',parts:[{text:message}]}];
   const wantSearch = body.search===true;
-  async function call(withSearch){
+  let found=[];
+  if(wantSearch){try{found=await searchBing(message,fetchImpl);}catch{found=[];}}
+  let system=PERSONALITY+(memory.length?'\nMemória do usuário:\n- '+memory.join('\n- '):'');
+  if(found.length) system+='\n\nFontes de pesquisa atuais (Bing News). Baseie a resposta nelas, cite as fontes usadas no formato [1], [2] etc. e não invente fatos fora delas:\n'
+    +found.map((f,i)=>`[${i+1}] ${f.title} — ${f.description} (${f.url})`).join('\n');
+  else if(wantSearch) system+='\n\nA pesquisa foi tentada, mas nenhuma fonte atual foi encontrada. Avise isso com honestidade e não invente dados atuais.';
+  const contents=[...cleanHistory(body.history),{role:'user',parts:[{text:message}]}];
+  async function call(){
     const payload={systemInstruction:{parts:[{text:system}]},contents,
       generationConfig:{temperature:0.7,maxOutputTokens:600}};
-    if(withSearch) payload.tools=[{google_search:{}}];
     return fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':env.GEMINI_API_KEY},
        body:JSON.stringify(payload)});}
-  let resp; try{resp=await call(wantSearch)}catch{return json({error:'Não consegui falar com a IA agora. Tente de novo.'},502,origin)}
-  let searched=wantSearch;
-  if(!resp.ok && wantSearch){ try{resp=await call(false); searched=false;}catch{return json({error:'Não consegui falar com a IA agora. Tente de novo.'},502,origin)} }
+  let resp; try{resp=await call()}catch{return json({error:'Não consegui falar com a IA agora. Tente de novo.'},502,origin)}
   if(!resp.ok){const hint=resp.status===429?'Limite gratuito da IA atingido por agora. Tente mais tarde.'
     :(resp.status===400||resp.status===403||resp.status===404)?'Chave ou modelo inválido — confira o secret GEMINI_API_KEY e GEMINI_MODEL.'
     :'A IA retornou erro. Tente de novo.'; return json({error:hint},502,origin);}
@@ -56,10 +79,7 @@ export async function handleChat(request, env, fetchImpl = fetch) {
   const cand=data?.candidates?.[0];
   const reply=cand?.content?.parts?.map(p=>p.text||'').join('').trim();
   if(!reply) return json({error:'A IA não retornou texto. Reformule a pergunta.'},502,origin);
-  const chunks=cand?.groundingMetadata?.groundingChunks||[];
-  const sources=[]; const seen=new Set();
-  for(const c of chunks){const uri=c?.web?.uri; if(uri&&!seen.has(uri)){seen.add(uri);
-    sources.push({title:String(c.web.title||uri).slice(0,120),url:uri}); if(sources.length>=5)break;}}
-  return json({reply,sources,searched:searched&&sources.length>0},200,origin);
+  const sources=found.map(f=>({title:f.title.slice(0,120),url:f.url}));
+  return json({reply,sources,searched:found.length>0},200,origin);
 }
 export default { fetch:(request,env)=>handleChat(request,env) };
