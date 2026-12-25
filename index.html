@@ -1,10 +1,25 @@
 <!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>J.A.R.V.I.S.</title><meta name="theme-color" content="#02060d"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"></head>
-<body><canvas id="sphere"></canvas>
-<div id="statusbar" role="status"><span id="stMic">🎙 —</span><span id="stNet">🌐 —</span><span id="stErr"></span></div>
-<div id="hud"><h1>J.A.R.V.I.S.</h1><p id="state">Toque no microfone e diga “Jarvis”</p><p id="caption"></p>
-<div id="timers"></div>
-<div class="row"><button id="mic">🎙 Falar</button><button id="typeBtn">⌨ Digitar</button></div>
+<title>J.A.R.V.I.S.</title><meta name="theme-color" content="#02060d">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://jarvis-cerebro.rayssarios14.workers.dev; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"></head>
+<body><canvas id="sphere" aria-hidden="true"></canvas>
+<div id="statusbar" role="status"><span id="stMic">🎙 —</span><span id="stNet">🌐 —</span><span id="stBrain">🧠 —</span><span id="stErr"></span></div>
+<aside class="panel" id="panelLeft" aria-label="Agenda e lembretes">
+  <h2 id="clock">--:--</h2><p id="dateLine"></p>
+  <h3>Lembretes</h3><ul id="remList"></ul>
+  <h3>Lista</h3><ul id="todoList"></ul>
+</aside>
+<aside class="panel" id="panelRight" aria-label="Memória e notas">
+  <h3>Memória</h3><ul id="memList"></ul>
+  <h3>Notas</h3><ul id="noteList"></ul>
+  <div class="row small"><button id="exportBtn" type="button">Exportar memória</button></div>
+  <label class="voiceCtl">Voz <select id="voiceSel" aria-label="Escolher voz"></select></label>
+  <label class="voiceCtl">Velocidade <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1"></label>
+</aside>
+<div id="hud"><h1>J.A.R.V.I.S.</h1><p id="state">Toque no microfone e diga “Jarvis”</p><p id="caption" aria-live="polite"></p>
+<div id="sources"></div><div id="timers"></div>
+<div class="row"><button id="mic">🎙 Falar</button><button id="typeBtn">⌨ Digitar</button><button id="briefBtn">Briefing</button></div>
 <form id="form" hidden><input id="input" placeholder="Digite um comando…" autocomplete="off"><button>Enviar</button></form>
-<p class="hint">Ex.: “Jarvis, que horas são?” · “timer de 10 segundos” · “lembre que meu nome é…” · “quanto é 15% de 200?” · “lembre-me de ligar amanhã às 9h” · “briefing do dia”</p></div>
+<p class="hint">“lembre que…” · “corrija memória … para …” · “esqueça …” · “anote …” · “adicione … na lista” · “pesquise …” · “briefing do dia”</p></div>
 <script src="config.js"></script><script src="logic.js"></script><script src="jarvis.js"></script></body></html>

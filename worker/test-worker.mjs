@@ -48,3 +48,27 @@ r = await handleChat(new Request('https://x.workers.dev/chat', { method: 'OPTION
 assert.strictEqual(r.status, 204);
 
 console.log('worker tests OK (mock, sem chave real)');
+
+// memória vai no systemInstruction; pesquisa usa grounding e devolve fontes
+const mockSearch = async (url, opts) => {
+  const sent = JSON.parse(opts.body);
+  assert.ok(sent.systemInstruction.parts[0].text.includes('moro em Rio Largo'));
+  assert.deepStrictEqual(sent.tools, [{ google_search: {} }]);
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Com fonte.' }] },
+    groundingMetadata: { groundingChunks: [{ web: { uri: 'https://exemplo.com/a', title: 'Exemplo' } }] } }] }), { status: 200 });
+};
+r = await handleChat(req({ message: 'pesquise dólar', memory: ['moro em Rio Largo'], search: true }), env, mockSearch);
+assert.strictEqual(r.status, 200);
+const sj = await r.json();
+assert.strictEqual(sj.searched, true);
+assert.strictEqual(sj.sources[0].url, 'https://exemplo.com/a');
+// grounding falhando cai para chamada sem ferramenta
+let calls = 0;
+const mockFallback = async (url, opts) => { calls++;
+  if (calls === 1) return new Response('{}', { status: 400 });
+  assert.strictEqual(JSON.parse(opts.body).tools, undefined);
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Sem fonte.' }] } }] }), { status: 200 }); };
+r = await handleChat(req({ message: 'pesquise x', search: true }), env, mockFallback);
+assert.strictEqual(r.status, 200);
+assert.strictEqual((await r.json()).searched, false);
+console.log('worker search/memory tests OK');

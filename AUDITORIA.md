@@ -11,3 +11,9 @@ pesquisa web, lembretes e briefing (não existiam); PWA (não existia).
 ## Riscos
 Sem backend: sem cérebro IA, sem chave no front (correto). Timers só com página aberta.
 Rollback: voltar ao commit baseline no GitHub.
+
+## Atualização 25/12/2026 — etapas restantes
+Implementado: memória estruturada completa, pesquisa grounding com fontes (Worker),
+ferramentas com confirmação, briefing/agenda, HUD, voz selecionável, CSP, testes ampliados.
+Cérebro ao vivo testado antes desta rodada (modelo gemini-3.5-flash-lite via GEMINI_MODEL).
+Não verificado: microfone/TTS no aparelho; grounding real depende de republicar o Worker.

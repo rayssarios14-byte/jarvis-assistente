@@ -7,25 +7,22 @@
 const chatHistory = [];
 async function onAsk(pergunta){
   const url = (window.JARVIS_CONFIG || {}).brainUrl;
-  if (!url) return "Ainda não estou ligado a uma IA. Posso ajudar com hora, data, contas, timers, lembretes e memória. Você perguntou: " + pergunta;
+  if (!url) return {text:"Ainda não estou ligado a uma IA. Posso ajudar com hora, contas, timers, lembretes, notas, lista e memória."};
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
-    const resp = await fetch(url, {
-      method: 'POST', signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: pergunta, history: chatHistory.slice(-10) }),
-    });
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 45000);
+    const resp = await fetch(url, { method:'POST', signal:ctrl.signal,
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ message:pergunta, history:chatHistory.slice(-10),
+        memory: window.JarvisLogic.memoryContext(getMemRaw()), search: window.JarvisLogic.wantsSearch(pergunta) }) });
     clearTimeout(timer);
-    const data = await resp.json().catch(() => null);
+    const data = await resp.json().catch(()=>null);
     if (!resp.ok || !data || !data.reply)
-      return (data && data.error) || "Meu cérebro não respondeu agora, mas os comandos locais continuam funcionando.";
-    chatHistory.push({ role: 'user', text: pergunta }, { role: 'model', text: data.reply });
-    return data.reply;
-  } catch (e) {
-    return "Não consegui alcançar meu cérebro agora. Os comandos locais continuam funcionando.";
-  }
+      return {text:(data && data.error) || "Meu cérebro não respondeu agora, mas os comandos locais continuam funcionando."};
+    chatHistory.push({role:'user',text:pergunta},{role:'model',text:data.reply});
+    return {text:data.reply, sources:data.sources||[], searched:!!data.searched};
+  } catch(e){ return {text:"Não consegui alcançar meu cérebro agora. Os comandos locais continuam funcionando."}; }
 }
+function getMemRaw(){ try{return JSON.parse(localStorage.getItem('jarvis-memoria')||'[]')}catch(e){return[]} }
 
 const $=id=>document.getElementById(id);
 const stateEl=$('state'),capEl=$('caption'),timersEl=$('timers');
@@ -35,7 +32,7 @@ addEventListener('online',setNet);addEventListener('offline',setNet);setNet();
 function setMic(s){const el=$('stMic');if(el)el.textContent='🎙 '+s}
 function setErr(s){const el=$('stErr');if(el)el.textContent=s||''}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-let mode='idle', level=0, awakeUntil=0; // idle|listening|thinking|speaking
+let mode='idle', level=0, awakeUntil=0, pendingConfirm=null; // idle|listening|thinking|speaking
 
 // ---------- Esfera de partículas (canvas) ----------
 const cv=$('sphere'),ctx=cv.getContext('2d');let W,H,pts=[];
@@ -65,11 +62,26 @@ function draw(now){
 requestAnimationFrame(draw);
 
 // ---------- Voz: falar (pt-BR, voz local preferida) ----------
+function pickVoice(){
+  const vs=speechSynthesis.getVoices().filter(v=>v.lang&&v.lang.toLowerCase().startsWith('pt'));
+  const saved=localStorage.getItem('jarvis-voz');
+  return vs.find(v=>v.name===saved)
+    || vs.find(v=>/natural|neural|online/i.test(v.name))
+    || vs.find(v=>v.lang==='pt-BR'&&v.localService) || vs.find(v=>v.lang==='pt-BR') || vs[0] || null;
+}
+function fillVoices(){const sel=$('voiceSel'); if(!sel)return;
+  const vs=speechSynthesis.getVoices().filter(v=>v.lang&&v.lang.toLowerCase().startsWith('pt'));
+  sel.innerHTML=''; vs.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.name+' ('+v.lang+')';sel.appendChild(o)});
+  const cur=pickVoice(); if(cur)sel.value=cur.name;
+  sel.onchange=()=>{localStorage.setItem('jarvis-voz',sel.value);speak('Voz alterada. Assim está bom?');};
+  const rate=$('rate'); if(rate){rate.value=localStorage.getItem('jarvis-rate')||'1';
+    rate.onchange=()=>localStorage.setItem('jarvis-rate',rate.value);}}
+if('speechSynthesis' in window)speechSynthesis.onvoiceschanged=fillVoices;
 function speak(text){
   capEl.textContent=text; mode='speaking'; stateEl.textContent='Falando… diga “Jarvis, pare” para interromper';
-  const u=new SpeechSynthesisUtterance(text); u.lang='pt-BR'; u.rate=1.02;
-  const v=speechSynthesis.getVoices().filter(v=>v.lang&&v.lang.startsWith('pt'));
-  if(v.length)u.voice=v.find(v=>v.localService)||v[0];
+  const u=new SpeechSynthesisUtterance(text); u.lang='pt-BR';
+  u.rate=parseFloat(localStorage.getItem('jarvis-rate')||'1')||1; u.pitch=0.95;
+  const v=pickVoice(); if(v)u.voice=v;
   u.onboundary=()=>level=0.7;
   u.onend=()=>{mode='idle';stateEl.textContent='Diga “Jarvis” ou toque no microfone';};
   speechSynthesis.cancel(); speechSynthesis.speak(u);
@@ -77,8 +89,28 @@ function speak(text){
 
 // ---------- Memória local ----------
 const MEM='jarvis-memoria';
-const getMem=()=>JSON.parse(localStorage.getItem(MEM)||'[]');
-const setMem=m=>localStorage.setItem(MEM,JSON.stringify(m));
+const getMem=()=>L.normalizeMemory(getMemRaw());
+const setMem=m=>{localStorage.setItem(MEM,JSON.stringify(L.normalizeMemory(m)));renderPanels();};
+const NOTES='jarvis-notas', TODO='jarvis-lista';
+const getNotes=()=>{try{return JSON.parse(localStorage.getItem(NOTES)||'[]')}catch(e){return[]}};
+const setNotes=n=>{localStorage.setItem(NOTES,JSON.stringify(n));renderPanels();};
+const getTodo=()=>{try{return JSON.parse(localStorage.getItem(TODO)||'[]')}catch(e){return[]}};
+const setTodo=t=>{localStorage.setItem(TODO,JSON.stringify(t));renderPanels();};
+function fillList(id,items,empty){const el=$(id); if(!el)return; el.innerHTML='';
+  if(!items.length){const li=document.createElement('li');li.className='empty';li.textContent=empty;el.appendChild(li);return;}
+  items.slice(0,8).forEach(it=>{const li=document.createElement('li');li.textContent=it.text;if(it.done)li.className='done';el.appendChild(li);});}
+function renderPanels(){
+  const now=new Date();
+  if($('clock'))$('clock').textContent=now.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  if($('dateLine'))$('dateLine').textContent=now.toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
+  fillList('remList',getRem().filter(r=>!r.done).sort((a,b)=>a.when-b.when)
+    .map(r=>({text:r.text+' · '+new Date(r.when).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})})),'Sem lembretes');
+  fillList('todoList',getTodo(),'Lista vazia');
+  fillList('memList',getMem().slice().reverse(),'Nada guardado');
+  fillList('noteList',getNotes().slice().reverse(),'Sem notas');
+  const b=$('stBrain'); if(b)b.textContent=(window.JARVIS_CONFIG||{}).brainUrl?'🧠 cérebro ligado':'🧠 modo local';
+}
+setInterval(renderPanels,30000);
 
 // ---------- Lembretes locais persistentes ----------
 const REM='jarvis-lembretes';
@@ -99,7 +131,8 @@ setInterval(()=>{
   if(changed)setRem(rems);
   timersEl.textContent=timers.map(t=>{const s=Math.ceil((t.end-now)/1000);
     return '⏱ '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}).join('  ');
-},250);
+renderPanels();
+},1000);
 function beep(){try{const a=new(window.AudioContext||window.webkitAudioContext)();
   [0,0.35,0.7].forEach(d=>{const o=a.createOscillator(),g=a.createGain();
   o.frequency.value=880;o.connect(g);g.connect(a.destination);
@@ -112,24 +145,65 @@ async function handle(raw){
   if(/^(jarvis[ ,]*)?(pare|para|cala a boca|silêncio)$/.test(text)){speechSynthesis.cancel();mode='idle';stateEl.textContent='Parado.';return}
   text=text.replace(/^jarvis[ ,]*/,'');
   const now=new Date();
+  if(pendingConfirm){
+    if(/^(sim|confirmo|pode|isso)$/.test(text)){const fn=pendingConfirm;pendingConfirm=null;return fn();}
+    if(/^(não|nao|cancela|deixa)$/.test(text)){pendingConfirm=null;return speak('Cancelado, nada foi apagado.');}
+    return speak('Responda sim para confirmar ou não para cancelar.');
+  }
+  let mm;
+  if(mm=text.match(/^(?:corrija|corrige|atualize)(?: a)? memória:? (.+?) para (.+)$/)){
+    const r=L.updateMemory(getMem(),mm[1],mm[2]);
+    if(!r.changed)return speak('Não achei isso na memória para corrigir.');
+    setMem(r.mem); return speak('Memória corrigida: '+r.changed.text+'.');}
+  if(mm=text.match(/^(?:esqueça|esqueca|apague da memória|apaga da memória) (.+)$/)&&!/tudo/.test(mm[1])){
+    const r=L.removeMemory(getMem(),mm[1]);
+    if(!r.removed)return speak('Não achei isso na memória.');
+    setMem(r.mem); return speak('Esqueci: '+r.removed.text+'.');}
+  if(/exportar memória|exporta a memória/.test(text)){
+    const blob=new Blob([L.exportMemory(getMem())],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='jarvis-memoria.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    return speak('Memória exportada em arquivo.');}
+  if(mm=text.match(/^(?:anote|nota:?|guarde a nota) (.+)$/)){
+    setNotes(L.addItem(getNotes(),mm[1])); return speak('Nota guardada.');}
+  if(/minhas notas|listar notas|o que anotei/.test(text)){const n=getNotes();
+    return speak(n.length?'Notas: '+n.map(x=>x.text).join('; ')+'.':'Nenhuma nota guardada.');}
+  if(mm=text.match(/^(?:adicione|adiciona|coloque|coloca) (.+?) (?:na|à) lista$/)){
+    setTodo(L.addItem(getTodo(),mm[1])); return speak('Adicionado na lista: '+mm[1]+'.');}
+  if(/minha lista|listar lista|o que tem na lista/.test(text)){const t=getTodo().filter(x=>!x.done);
+    return speak(t.length?'Na lista: '+t.map(x=>x.text).join(', ')+'.':'Lista vazia.');}
+  if(mm=text.match(/^(?:concluí|conclui|feito|marque como feito) (.+)$/)){
+    const r=L.completeItem(getTodo(),mm[1]);
+    if(!r.changed)return speak('Não achei esse item aberto na lista.');
+    setTodo(r.list); return speak('Feito: '+r.changed.text+'.');}
+  if(/^(?:apague|apaga|limpe|limpa) a lista$/.test(text)){
+    pendingConfirm=()=>{setTodo([]);return speak('Lista apagada.');};
+    return speak('Tem certeza que quer apagar a lista toda? Responda sim ou não.');}
+  if(/^(?:apague|apaga) (?:as )?notas$/.test(text)){
+    pendingConfirm=()=>{setNotes([]);return speak('Notas apagadas.');};
+    return speak('Tem certeza que quer apagar todas as notas? Responda sim ou não.');}
   if(/que horas|hora(s)? (são|agora)/.test(text))return speak('Agora são '+now.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.');
   if(/que dia|data de hoje|dia é hoje/.test(text))return speak('Hoje é '+now.toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'.');
   let m=text.match(/timer de (\d+)\s*(segundo|minuto|hora)/)||text.match(/cronômetro de (\d+)\s*(segundo|minuto|hora)/);
   if(m){const n=+m[1],mult=m[2].startsWith('hora')?3600:m[2].startsWith('minuto')?60:1;
     return addTimer(n*mult,n+' '+m[2]+(n>1?'s':''));}
   const rem=L.parseReminder(text,now);
-  if(rem){const r=getRem();r.push({text:rem.text,when:rem.when,done:false});setRem(r);
+  if(rem){const r=getRem();r.push({text:rem.text,when:rem.when,done:false});setRem(r);renderPanels();
     if('Notification' in window&&Notification.permission==='default')Notification.requestPermission();
     return speak('Lembrete guardado: '+rem.text+', '+new Date(rem.when).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'.');}
-  if(/briefing|o que tenho hoje|resumo do dia/.test(text))return speak(L.briefing(now,getRem(),getMem()));
+  if(/briefing|o que tenho hoje|resumo do dia/.test(text))return speak(L.briefing(now,getRem(),getMem(),getNotes(),getTodo()));
   if(/meus lembretes|listar lembretes/.test(text)){const r=getRem().filter(x=>!x.done);
     return speak(r.length?'Lembretes: '+r.map(x=>x.text+' em '+new Date(x.when).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})).join('; ')+'.':'Nenhum lembrete pendente.');}
-  if(/cancela.*lembretes|apaga.*lembretes/.test(text)){setRem([]);return speak('Lembretes apagados.');}
+  if(/cancela.*lembretes|apaga.*lembretes/.test(text)){
+    pendingConfirm=()=>{setRem([]);renderPanels();return speak('Lembretes apagados.');};
+    return speak('Tem certeza que quer apagar todos os lembretes? Responda sim ou não.');}
   m=text.match(/lembre que (.+)/)||text.match(/guarda que (.+)/);
-  if(m){const mem=getMem();mem.push(m[1]);setMem(mem);return speak('Guardado na memória.');}
+  if(m){setMem(L.addMemory(getMem(),m[1]));return speak('Guardado na memória.');}
   if(/o que você lembra|o que sabe de mim/.test(text)){const mem=getMem();
-    return speak(mem.length?'Eu lembro que: '+mem.join('; ')+'.':'Ainda não guardei nada sobre você. Diga: lembre que…');}
-  if(/esqueça tudo|apaga a memória/.test(text)){setMem([]);return speak('Memória apagada.');}
+    return speak(mem.length?'Eu lembro que: '+mem.map(x=>x.text).join('; ')+'.':'Ainda não guardei nada sobre você. Diga: lembre que…');}
+  if(/esqueça tudo|apaga a memória/.test(text)){
+    pendingConfirm=()=>{setMem([]);return speak('Memória apagada.');};
+    return speak('Tem certeza que quer apagar toda a memória? Responda sim ou não.');}
   m=text.match(/quanto é ([\d\s+\-*/x×().,%]+)/)||text.match(/calcula ([\d\s+\-*/x×().,%]+)/);
   if(m){try{let expr=m[1].replace(/,/g,'.').replace(/[x×]/g,'*')
       .replace(/(\d+(?:\.\d+)?)\s*%\s*de\s*(\d+(?:\.\d+)?)/g,'($1/100*$2)');
@@ -138,8 +212,12 @@ async function handle(raw){
     return speak('Dá '+String(Math.round(r*100)/100).replace('.',',')+'.');}
     catch(e){return speak('Não consegui fazer essa conta.');}}
   if(/piada/.test(text))return speak('Por que o computador foi ao médico? Porque estava com vírus.');
-  mode='thinking';stateEl.textContent='Pensando…';
-  speak(await onAsk(raw));
+  mode='thinking';stateEl.textContent=L.wantsSearch(raw)?'Pesquisando com fontes…':'Pensando…';
+  const ans=await onAsk(raw);
+  const srcEl=$('sources'); if(srcEl){srcEl.innerHTML='';
+    (ans.sources||[]).forEach(src=>{const a=document.createElement('a');
+      a.href=src.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Fonte: '+src.title;srcEl.appendChild(a);});}
+  speak(ans.text+(ans.searched?' Fontes na tela.':''));
 }
 
 // ---------- Ouvir: ativação "Jarvis", janela 12s ----------
@@ -169,4 +247,8 @@ function listen(){
 $('mic').onclick=listen;
 $('typeBtn').onclick=()=>{$('form').hidden=!$('form').hidden;$('input').focus()};
 $('form').onsubmit=e=>{e.preventDefault();const v=$('input').value;$('input').value='';if(v)handle(v)};
-speechSynthesis.getVoices();
+speechSynthesis.getVoices(); fillVoices(); renderPanels();
+if($('briefBtn'))$('briefBtn').onclick=()=>handle('briefing do dia');
+if($('exportBtn'))$('exportBtn').onclick=()=>handle('exportar memória');
+// mobile: tocar no título alterna painéis
+document.querySelector('h1').onclick=()=>{document.querySelectorAll('.panel').forEach(el=>el.classList.toggle('open'))};

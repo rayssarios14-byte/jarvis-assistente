@@ -1,94 +1,65 @@
 // Cérebro do Jarvis — Cloudflare Worker (plano gratuito).
-// A chave do Gemini fica SÓ no secret GEMINI_API_KEY do painel Cloudflare.
-// Nunca coloque a chave neste arquivo, no Git ou no chat.
+// Chave SÓ no secret GEMINI_API_KEY. Modelo via GEMINI_MODEL (painel).
+// Pesquisa: google_search grounding do próprio Gemini (sem chave nova);
+// se o grounding falhar, tenta sem ferramenta e avisa sem fontes.
 const ALLOWED_ORIGIN = 'https://rayssarios14-byte.github.io';
-const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_MESSAGE = 2000, MAX_HISTORY = 10, MAX_HISTORY_CHARS = 6000;
-const RATE_MAX = 20, RATE_WINDOW_MS = 60_000; // por IP, em memória (reinicia com o Worker)
+const RATE_MAX = 20, RATE_WINDOW_MS = 60_000;
 const hits = new Map();
-
 const PERSONALITY = `Você é o J.A.R.V.I.S., assistente pessoal em português brasileiro.
-Responda curto e claro, porque sua resposta será falada em voz alta: no máximo 3 frases,
-salvo se pedirem detalhe. Seja educado, direto e útil. Não invente fatos atuais
-(clima, notícias, cotações): se não souber, diga que ainda não tem essa ferramenta.
+Responda curto e claro, porque será falado em voz alta: no máximo 3 frases, salvo se pedirem detalhe.
+Use a memória do usuário quando relevante, sem repetir tudo. Se houver fontes de pesquisa, baseie-se nelas e não invente.
 Nunca peça senhas ou chaves. Não afirme ter executado ações que não executou.`;
-
-function cors(origin) {
-  return origin === ALLOWED_ORIGIN ? {
-    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Vary': 'Origin',
-  } : {};
-}
-function json(body, status, origin) {
-  return new Response(JSON.stringify(body), {
-    status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors(origin) },
-  });
-}
-function rateLimited(ip) {
-  const now = Date.now();
-  const arr = (hits.get(ip) || []).filter(t => now - t < RATE_WINDOW_MS);
-  arr.push(now); hits.set(ip, arr);
-  return arr.length > RATE_MAX;
-}
-function cleanHistory(h) {
-  if (!Array.isArray(h)) return [];
-  let total = 0; const out = [];
-  for (const item of h.slice(-MAX_HISTORY)) {
-    if (!item || typeof item.text !== 'string') continue;
-    const text = item.text.slice(0, 1000);
-    total += text.length; if (total > MAX_HISTORY_CHARS) break;
-    out.push({ role: item.role === 'model' ? 'model' : 'user', parts: [{ text }] });
-  }
-  return out;
-}
-
+function cors(origin){return origin===ALLOWED_ORIGIN?{'Access-Control-Allow-Origin':ALLOWED_ORIGIN,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'}:{}}
+function json(body,status,origin){return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8',...cors(origin)}})}
+function rateLimited(ip){const now=Date.now();const arr=(hits.get(ip)||[]).filter(t=>now-t<RATE_WINDOW_MS);arr.push(now);hits.set(ip,arr);return arr.length>RATE_MAX}
+function cleanHistory(h){if(!Array.isArray(h))return[];let total=0;const out=[];
+  for(const item of h.slice(-MAX_HISTORY)){if(!item||typeof item.text!=='string')continue;
+    const text=item.text.slice(0,1000);total+=text.length;if(total>MAX_HISTORY_CHARS)break;
+    out.push({role:item.role==='model'?'model':'user',parts:[{text}]});}return out;}
+function cleanMemory(m){if(!Array.isArray(m))return[];
+  return m.filter(x=>typeof x==='string').map(x=>x.slice(0,300)).slice(-20);}
 export async function handleChat(request, env, fetchImpl = fetch) {
   const origin = request.headers.get('Origin') || '';
-  if (origin !== ALLOWED_ORIGIN)
-    return json({ error: 'Origem não autorizada.' }, 403, origin);
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+  if (origin !== ALLOWED_ORIGIN) return json({error:'Origem não autorizada.'},403,origin);
+  if (request.method === 'OPTIONS') return new Response(null,{status:204,headers:cors(origin)});
   const url = new URL(request.url);
-  if (url.pathname !== '/chat') return json({ error: 'Rota não encontrada. Use POST /chat.' }, 404, origin);
-  if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405, origin);
-  if (!env || !env.GEMINI_API_KEY)
-    return json({ error: 'Cérebro ainda não configurado: falta o secret GEMINI_API_KEY no painel Cloudflare.' }, 503, origin);
+  if (url.pathname !== '/chat') return json({error:'Rota não encontrada. Use POST /chat.'},404,origin);
+  if (request.method !== 'POST') return json({error:'Use POST.'},405,origin);
+  if (!env || !env.GEMINI_API_KEY) return json({error:'Cérebro ainda não configurado: falta o secret GEMINI_API_KEY no painel Cloudflare.'},503,origin);
   const ip = request.headers.get('CF-Connecting-IP') || 'desconhecido';
-  if (rateLimited(ip)) return json({ error: 'Muitas perguntas em pouco tempo. Aguarde um minuto.' }, 429, origin);
-
-  let body;
-  try { body = await request.json(); } catch { return json({ error: 'JSON inválido.' }, 400, origin); }
-  const message = typeof body?.message === 'string' ? body.message.trim() : '';
-  if (!message) return json({ error: 'Envie { "message": "sua pergunta" }.' }, 400, origin);
-  if (message.length > MAX_MESSAGE) return json({ error: 'Mensagem muito longa (máx. 2000 caracteres).' }, 413, origin);
-
-  const model = (env.GEMINI_MODEL || DEFAULT_MODEL).replace(/[^a-zA-Z0-9._-]/g, '');
-  const contents = [...cleanHistory(body.history), { role: 'user', parts: [{ text: message }] }];
-  let resp;
-  try {
-    resp = await fetchImpl(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: PERSONALITY }] },
-          contents,
-          generationConfig: { temperature: 0.7, maxOutputTokens: 400 },
-        }) });
-  } catch { return json({ error: 'Não consegui falar com a IA agora. Tente de novo.' }, 502, origin); }
-
-  if (!resp.ok) {
-    const hint = resp.status === 400 || resp.status === 403
-      ? 'Chave ou modelo inválido — confira o secret GEMINI_API_KEY e GEMINI_MODEL.'
-      : resp.status === 429 ? 'Limite gratuito da IA atingido por agora. Tente mais tarde.'
-      : 'A IA retornou erro. Tente de novo.';
-    return json({ error: hint }, 502, origin);
-  }
-  const data = await resp.json().catch(() => null);
-  const reply = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-  if (!reply) return json({ error: 'A IA não retornou texto. Reformule a pergunta.' }, 502, origin);
-  return json({ reply }, 200, origin);
+  if (rateLimited(ip)) return json({error:'Muitas perguntas em pouco tempo. Aguarde um minuto.'},429,origin);
+  let body; try{body=await request.json()}catch{return json({error:'JSON inválido.'},400,origin)}
+  const message = typeof body?.message==='string'?body.message.trim():'';
+  if(!message) return json({error:'Envie { "message": "sua pergunta" }.'},400,origin);
+  if(message.length>MAX_MESSAGE) return json({error:'Mensagem muito longa (máx. 2000 caracteres).'},413,origin);
+  const model=(env.GEMINI_MODEL||DEFAULT_MODEL).replace(/[^a-zA-Z0-9._-]/g,'');
+  const memory=cleanMemory(body.memory);
+  const system=PERSONALITY+(memory.length?'\nMemória do usuário:\n- '+memory.join('\n- '):'');
+  const contents=[...cleanHistory(body.history),{role:'user',parts:[{text:message}]}];
+  const wantSearch = body.search===true;
+  async function call(withSearch){
+    const payload={systemInstruction:{parts:[{text:system}]},contents,
+      generationConfig:{temperature:0.7,maxOutputTokens:600}};
+    if(withSearch) payload.tools=[{google_search:{}}];
+    return fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':env.GEMINI_API_KEY},
+       body:JSON.stringify(payload)});}
+  let resp; try{resp=await call(wantSearch)}catch{return json({error:'Não consegui falar com a IA agora. Tente de novo.'},502,origin)}
+  let searched=wantSearch;
+  if(!resp.ok && wantSearch){ try{resp=await call(false); searched=false;}catch{return json({error:'Não consegui falar com a IA agora. Tente de novo.'},502,origin)} }
+  if(!resp.ok){const hint=resp.status===429?'Limite gratuito da IA atingido por agora. Tente mais tarde.'
+    :(resp.status===400||resp.status===403||resp.status===404)?'Chave ou modelo inválido — confira o secret GEMINI_API_KEY e GEMINI_MODEL.'
+    :'A IA retornou erro. Tente de novo.'; return json({error:hint},502,origin);}
+  const data=await resp.json().catch(()=>null);
+  const cand=data?.candidates?.[0];
+  const reply=cand?.content?.parts?.map(p=>p.text||'').join('').trim();
+  if(!reply) return json({error:'A IA não retornou texto. Reformule a pergunta.'},502,origin);
+  const chunks=cand?.groundingMetadata?.groundingChunks||[];
+  const sources=[]; const seen=new Set();
+  for(const c of chunks){const uri=c?.web?.uri; if(uri&&!seen.has(uri)){seen.add(uri);
+    sources.push({title:String(c.web.title||uri).slice(0,120),url:uri}); if(sources.length>=5)break;}}
+  return json({reply,sources,searched:searched&&sources.length>0},200,origin);
 }
-
-export default { fetch: (request, env) => handleChat(request, env) };
+export default { fetch:(request,env)=>handleChat(request,env) };
