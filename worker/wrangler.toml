@@ -1,0 +1,8 @@
+name = "jarvis-cerebro"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# Modelo configurável (opcional). A CHAVE nunca vai aqui:
+# ela é o secret GEMINI_API_KEY, colado só no painel da Cloudflare.
+[vars]
+GEMINI_MODEL = "gemini-2.5-flash-lite"

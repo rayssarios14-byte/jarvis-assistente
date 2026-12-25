@@ -1,10 +1,30 @@
 // J.A.R.V.I.S. — recriação limpa equivalente ao pacote original
 // (Jarvis.tsx + JarvisSphere.tsx + useJarvis.ts + jarvis-speech.ts),
 // sem rota paga: voz do navegador pt-BR é o padrão.
-// Para ligar uma IA: implemente onAsk(pergunta) chamando SEU backend.
+// Cérebro: chama o Worker configurado em config.js (brainUrl).
+// URL vazia ou backend fora do ar = modo local, sem travar.
 // Nunca coloque chave de API aqui no front-end.
+const chatHistory = [];
 async function onAsk(pergunta){
-  return "Ainda não estou ligado a uma IA. Posso ajudar com hora, data, contas, timers e memória. Você perguntou: " + pergunta;
+  const url = (window.JARVIS_CONFIG || {}).brainUrl;
+  if (!url) return "Ainda não estou ligado a uma IA. Posso ajudar com hora, data, contas, timers, lembretes e memória. Você perguntou: " + pergunta;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    const resp = await fetch(url, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: pergunta, history: chatHistory.slice(-10) }),
+    });
+    clearTimeout(timer);
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.reply)
+      return (data && data.error) || "Meu cérebro não respondeu agora, mas os comandos locais continuam funcionando.";
+    chatHistory.push({ role: 'user', text: pergunta }, { role: 'model', text: data.reply });
+    return data.reply;
+  } catch (e) {
+    return "Não consegui alcançar meu cérebro agora. Os comandos locais continuam funcionando.";
+  }
 }
 
 const $=id=>document.getElementById(id);
