@@ -44,3 +44,27 @@ Testes com mock: `node worker/test-worker.mjs`.
 Pendências honestas: voz/microfone reais só confirmam no celular do usuário;
 chave Gemini que apareceu no chat deve ser trocada pelo usuário (nova chave no painel);
 Worker novo precisa ser colado/publicado no painel Cloudflare pelo fluxo já usado.
+
+## Evolução Homem de Ferro — todos, um por um (25/12/2026)
+1. **Visual/voz filme:** esfera com 3 anéis HUD girando, núcleo brilhante, cor/pulso por estado
+   (ouvindo azul, pensando roxo, falando dourado), painéis animados, saudação por horário
+   ("Bom dia, senhor…") ao primeiro toque, voz pt natural (prefere masculina quando houver),
+   pitch padrão 0.85 + controle de tom/velocidade, sons sutis opcionais (desligados por padrão).
+2. **Controle/automações locais:** "abra o YouTube e pesquise X", WhatsApp Web, Maps
+   ("como chegar em…"), Spotify, Gmail, Agenda, Google, Instagram, GitHub — sempre pedindo
+   confirmação sim/não antes de abrir aba externa. "Modo foco [de N minutos]" recolhe painéis
+   e cronometra; "rotina da manhã/noite"; briefing falado; atalhos personalizados salvos
+   ("crie atalho trabalho para abra o Gmail", "atalho trabalho", "meus atalhos", "apague atalho X").
+   Limite honesto: navegador não controla outros apps do celular, só abre links/web.
+3. **Visão:** botão "📷 Ver" ou "o que você vê?" — câmera só com permissão, captura em 2s,
+   reduz para máx. 1024px JPEG, envia ao cérebro e não guarda a foto; sem câmera, escolhe foto
+   do aparelho. Worker aceita `image {mimeType,data}` jpeg/png/webp até ~1 MB (base64 validado).
+   **Precisa republicar o Worker** (colar `worker/worker.js` no painel Cloudflare e Deploy).
+4. **Agenda/e-mail:** importar `.ics` exportado do Google Agenda (painel esquerdo), compromissos
+   próximos no painel e por voz ("minha agenda"); "abra a agenda"/"abra o Gmail" abrem os sites
+   com confirmação. Sem chave nova e sem ler e-mail/agenda online automaticamente — limite honesto.
+5. **Iniciativa:** ao abrir, sugestão proativa local (lembrete próximo, lista aberta, rotina
+   conforme a hora) na tela e falada na saudação; "sugestões" repete. Nada é enviado sem você pedir.
+Testes: `node tests.js` e `node worker/test-worker.mjs` (mock). Service worker `jarvis-v5`.
+Pendências: republicar Worker p/ visão ao vivo; testar câmera/voz/instalação no celular;
+trocar a chave Gemini que apareceu no chat (usuário, no painel).

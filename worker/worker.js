@@ -2,10 +2,18 @@
 // Chave SÓ no secret GEMINI_API_KEY. Modelo via GEMINI_MODEL (painel).
 // Pesquisa: Bing News RSS gratuito (grounding Gemini falhou ao vivo);
 // sem itens, responde sem fontes e searched:false (fallback honesto).
+// Visão: aceita image {mimeType,data base64} (jpeg/png/webp, ~1MB), não guarda a foto.
 const ALLOWED_ORIGIN = 'https://rayssarios14-byte.github.io';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_MESSAGE = 2000, MAX_HISTORY = 10, MAX_HISTORY_CHARS = 6000;
 const RATE_MAX = 20, RATE_WINDOW_MS = 60_000;
+const MAX_IMAGE_CHARS = 1_400_000; // ~1 MB em base64
+const IMAGE_TYPES = ['image/jpeg','image/png','image/webp'];
+function cleanImage(img){ if(!img||typeof img.data!=='string'||!img.data)return null;
+  if(!IMAGE_TYPES.includes(img.mimeType))return {error:'Formato de imagem não suportado. Use JPEG, PNG ou WebP.'};
+  if(img.data.length>MAX_IMAGE_CHARS)return {error:'Imagem grande demais (máx. ~1 MB). Aproxime ou reduza a foto.'};
+  if(!/^[A-Za-z0-9+/=]+$/.test(img.data))return {error:'Imagem inválida.'};
+  return {mimeType:img.mimeType,data:img.data}; }
 const hits = new Map();
 const PERSONALITY = `Você é o J.A.R.V.I.S., assistente pessoal em português brasileiro.
 Responda curto e claro, porque será falado em voz alta: no máximo 3 frases, salvo se pedirem detalhe.
@@ -52,7 +60,9 @@ export async function handleChat(request, env, fetchImpl = fetch) {
   const ip = request.headers.get('CF-Connecting-IP') || 'desconhecido';
   if (rateLimited(ip)) return json({error:'Muitas perguntas em pouco tempo. Aguarde um minuto.'},429,origin);
   let body; try{body=await request.json()}catch{return json({error:'JSON inválido.'},400,origin)}
-  const message = typeof body?.message==='string'?body.message.trim():'';
+  const image = cleanImage(body?.image);
+  if(image && image.error) return json({error:image.error},400,origin);
+  const message = typeof body?.message==='string'?body.message.trim():(image?'Descreva o que você vê nesta imagem, em português, de forma curta e útil.':'');
   if(!message) return json({error:'Envie { "message": "sua pergunta" }.'},400,origin);
   if(message.length>MAX_MESSAGE) return json({error:'Mensagem muito longa (máx. 2000 caracteres).'},413,origin);
   const model=(env.GEMINI_MODEL||DEFAULT_MODEL).replace(/[^a-zA-Z0-9._-]/g,'');
@@ -64,7 +74,9 @@ export async function handleChat(request, env, fetchImpl = fetch) {
   if(found.length) system+='\n\nFontes de pesquisa atuais (Bing News). Baseie a resposta nelas, cite as fontes usadas no formato [1], [2] etc. e não invente fatos fora delas:\n'
     +found.map((f,i)=>`[${i+1}] ${f.title} — ${f.description} (${f.url})`).join('\n');
   else if(wantSearch) system+='\n\nA pesquisa foi tentada, mas nenhuma fonte atual foi encontrada. Avise isso com honestidade e não invente dados atuais.';
-  const contents=[...cleanHistory(body.history),{role:'user',parts:[{text:message}]}];
+  const userParts=[{text:message}];
+  if(image) userParts.push({inlineData:{mimeType:image.mimeType,data:image.data}});
+  const contents=[...cleanHistory(body.history),{role:'user',parts:userParts}];
   async function call(){
     const payload={systemInstruction:{parts:[{text:system}]},contents,
       generationConfig:{temperature:0.7,maxOutputTokens:600}};

@@ -18,3 +18,16 @@ input[type=text],#input{padding:12px;border-radius:999px;border:1px solid #1b6f9
 .row.small button{padding:7px 12px;font-size:13px;margin-top:10px}
 #sources{font-size:12px}#sources a{color:#9fd8ff;margin:0 6px}
 @media(max-width:760px){.panel{display:none}.panel.open{display:block;top:46px;max-height:46vh;background:rgba(3,18,31,.92)}}
+
+/* Evolução filme: HUD animado, foco, câmera, sugestões */
+body{background:radial-gradient(ellipse at 50% 42%,#07263d 0%,#02060d 62%)}
+.panel{animation:panelIn .9s ease both;box-shadow:0 0 24px rgba(31,150,220,.18),inset 0 0 18px rgba(31,150,220,.06)}
+#panelRight{animation-delay:.15s}
+@keyframes panelIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+h1{text-shadow:0 0 18px rgba(127,212,255,.75)}
+#suggest{color:#ffd97f;font-size:14px;min-height:20px;margin:2px}
+#cam,#shot{position:fixed;right:14px;bottom:150px;width:min(220px,42vw);border:1px solid #1b6f9e;border-radius:14px;z-index:5;box-shadow:0 0 22px rgba(31,150,220,.45)}
+body.focus .panel,body.focus .hint,body.focus #statusbar{opacity:.12;pointer-events:none}
+body.focus #state{color:#ffd97f}
+button{transition:box-shadow .25s,transform .15s}button:hover{box-shadow:0 0 16px rgba(127,212,255,.55)}button:active{transform:scale(.97)}
+@media(prefers-reduced-motion:reduce){.panel{animation:none}}

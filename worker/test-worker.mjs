@@ -101,3 +101,26 @@ r = await handleChat(req({ message: 'Oi, Jarvis' }), env, async (url, opts) => {
 });
 assert.strictEqual((await r.json()).searched, false);
 console.log('worker search/memory tests OK (Bing News RSS)');
+
+// visão: imagem válida vai como inlineData; inválida/grande é recusada sem chamar IA
+r = await handleChat(req({ message: 'O que você vê?', image: { mimeType: 'image/jpeg', data: 'aGVsbG8=' } }), env, async (url, opts) => {
+  const sent = JSON.parse(opts.body);
+  const parts = sent.contents[sent.contents.length - 1].parts;
+  assert.ok(parts.some(x => x.inlineData && x.inlineData.mimeType === 'image/jpeg' && x.inlineData.data === 'aGVsbG8='));
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Vejo uma foto.' }] } }] }), { status: 200 });
+});
+assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).reply, 'Vejo uma foto.');
+// só imagem, sem texto: usa pedido padrão de descrição
+r = await handleChat(req({ image: { mimeType: 'image/png', data: 'aGVsbG8=' } }), env, async (url, opts) => {
+  const sent = JSON.parse(opts.body);
+  assert.ok(sent.contents.at(-1).parts[0].text.includes('Descreva'));
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Foto descrita.' }] } }] }), { status: 200 });
+});
+assert.strictEqual(r.status, 200);
+for (const bad of [{ mimeType: 'image/gif', data: 'aGVsbG8=' },
+                   { mimeType: 'image/jpeg', data: 'A'.repeat(1500000) },
+                   { mimeType: 'image/jpeg', data: '!!!' }]) {
+  r = await handleChat(req({ message: 'oi', image: bad }), env, async () => { throw new Error('não devia chamar IA'); });
+  assert.strictEqual(r.status, 400);
+}
+console.log('worker vision tests OK');
