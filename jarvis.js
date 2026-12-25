@@ -9,6 +9,12 @@ async function onAsk(pergunta){
 
 const $=id=>document.getElementById(id);
 const stateEl=$('state'),capEl=$('caption'),timersEl=$('timers');
+const L=window.JarvisLogic;
+function setNet(){const el=$('stNet');if(el)el.textContent=navigator.onLine?'🌐 online':'🌐 offline'}
+addEventListener('online',setNet);addEventListener('offline',setNet);setNet();
+function setMic(s){const el=$('stMic');if(el)el.textContent='🎙 '+s}
+function setErr(s){const el=$('stErr');if(el)el.textContent=s||''}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 let mode='idle', level=0, awakeUntil=0; // idle|listening|thinking|speaking
 
 // ---------- Esfera de partículas (canvas) ----------
@@ -54,6 +60,10 @@ const MEM='jarvis-memoria';
 const getMem=()=>JSON.parse(localStorage.getItem(MEM)||'[]');
 const setMem=m=>localStorage.setItem(MEM,JSON.stringify(m));
 
+// ---------- Lembretes locais persistentes ----------
+const REM='jarvis-lembretes';
+const getRem=()=>JSON.parse(localStorage.getItem(REM)||'[]');
+const setRem=r=>localStorage.setItem(REM,JSON.stringify(r));
 // ---------- Timers ----------
 let timers=[];
 function addTimer(seg,label){
@@ -63,6 +73,10 @@ function addTimer(seg,label){
 setInterval(()=>{
   const now=Date.now(); timers=timers.filter(t=>{
     if(now>=t.end){beep();speak(`Tempo esgotado: ${t.label}.`);return false} return true});
+  const rems=getRem();let changed=false;
+  for(const r of rems){if(!r.done&&now>=r.when){r.done=true;changed=true;beep();speak('Lembrete: '+r.text+'.');
+    if('Notification' in window&&Notification.permission==='granted')new Notification('Jarvis',{body:r.text});}}
+  if(changed)setRem(rems);
   timersEl.textContent=timers.map(t=>{const s=Math.ceil((t.end-now)/1000);
     return '⏱ '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}).join('  ');
 },250);
@@ -83,6 +97,14 @@ async function handle(raw){
   let m=text.match(/timer de (\d+)\s*(segundo|minuto|hora)/)||text.match(/cronômetro de (\d+)\s*(segundo|minuto|hora)/);
   if(m){const n=+m[1],mult=m[2].startsWith('hora')?3600:m[2].startsWith('minuto')?60:1;
     return addTimer(n*mult,n+' '+m[2]+(n>1?'s':''));}
+  const rem=L.parseReminder(text,now);
+  if(rem){const r=getRem();r.push({text:rem.text,when:rem.when,done:false});setRem(r);
+    if('Notification' in window&&Notification.permission==='default')Notification.requestPermission();
+    return speak('Lembrete guardado: '+rem.text+', '+new Date(rem.when).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'.');}
+  if(/briefing|o que tenho hoje|resumo do dia/.test(text))return speak(L.briefing(now,getRem(),getMem()));
+  if(/meus lembretes|listar lembretes/.test(text)){const r=getRem().filter(x=>!x.done);
+    return speak(r.length?'Lembretes: '+r.map(x=>x.text+' em '+new Date(x.when).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})).join('; ')+'.':'Nenhum lembrete pendente.');}
+  if(/cancela.*lembretes|apaga.*lembretes/.test(text)){setRem([]);return speak('Lembretes apagados.');}
   m=text.match(/lembre que (.+)/)||text.match(/guarda que (.+)/);
   if(m){const mem=getMem();mem.push(m[1]);setMem(mem);return speak('Guardado na memória.');}
   if(/o que você lembra|o que sabe de mim/.test(text)){const mem=getMem();
@@ -92,7 +114,7 @@ async function handle(raw){
   if(m){try{let expr=m[1].replace(/,/g,'.').replace(/[x×]/g,'*')
       .replace(/(\d+(?:\.\d+)?)\s*%\s*de\s*(\d+(?:\.\d+)?)/g,'($1/100*$2)');
     if(!/^[\d\s+\-*/().]+$/.test(expr))throw 0;
-    const r=Function('"use strict";return('+expr+')')();
+    const r=L.calc(m[1]);
     return speak('Dá '+String(Math.round(r*100)/100).replace('.',',')+'.');}
     catch(e){return speak('Não consegui fazer essa conta.');}}
   if(/piada/.test(text))return speak('Por que o computador foi ao médico? Porque estava com vírus.');
@@ -107,7 +129,7 @@ function listen(){
   if(!SR){stateEl.textContent='Este navegador não ouve voz — use Digitar.';$('form').hidden=false;return}
   if(listening)return;
   rec=new SR();rec.lang='pt-BR';rec.interimResults=false;rec.continuous=false;
-  rec.onstart=()=>{listening=true;mode='listening';stateEl.textContent='Ouvindo…';level=0.5};
+  rec.onstart=()=>{listening=true;setMic('ouvindo');setErr('');mode='listening';stateEl.textContent='Ouvindo…';level=0.5};
   rec.onresult=e=>{
     const said=e.results[0][0].transcript.trim();
     const awake=Date.now()<awakeUntil||/^jarvis\b/i.test(said);
@@ -115,8 +137,13 @@ function listen(){
     awakeUntil=Date.now()+12000; // janela de conversa 12s
     handle(said);
   };
-  rec.onend=()=>{listening=false;if(mode==='listening')mode='idle'};
-  rec.onerror=()=>{listening=false;stateEl.textContent='Microfone indisponível — verifique a permissão.'};
+  rec.onend=()=>{listening=false;setMic('pronto');if(mode==='listening')mode='idle'};
+  rec.onerror=e=>{listening=false;setMic('erro');
+    const msg=e.error==='not-allowed'?'Permissão do microfone negada. Libere nas configurações do navegador ou use Digitar.'
+      :e.error==='no-speech'?'Não ouvi nada. Tente de novo, mais perto do microfone.'
+      :e.error==='network'?'Sem rede para reconhecer a voz. Use Digitar.'
+      :'Microfone indisponível ('+(e.error||'erro')+'). Use Digitar.';
+    stateEl.textContent=msg;setErr(msg);$('form').hidden=false;};
   try{rec.start()}catch(e){}
 }
 $('mic').onclick=listen;

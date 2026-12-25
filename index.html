@@ -1,9 +1,10 @@
 <!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>J.A.R.V.I.S.</title><link rel="stylesheet" href="style.css"></head>
+<title>J.A.R.V.I.S.</title><meta name="theme-color" content="#02060d"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"></head>
 <body><canvas id="sphere"></canvas>
+<div id="statusbar" role="status"><span id="stMic">🎙 —</span><span id="stNet">🌐 —</span><span id="stErr"></span></div>
 <div id="hud"><h1>J.A.R.V.I.S.</h1><p id="state">Toque no microfone e diga “Jarvis”</p><p id="caption"></p>
 <div id="timers"></div>
 <div class="row"><button id="mic">🎙 Falar</button><button id="typeBtn">⌨ Digitar</button></div>
 <form id="form" hidden><input id="input" placeholder="Digite um comando…" autocomplete="off"><button>Enviar</button></form>
-<p class="hint">Ex.: “Jarvis, que horas são?” · “timer de 10 segundos” · “lembre que meu nome é…” · “quanto é 15% de 200?”</p></div>
-<script src="jarvis.js"></script></body></html>
+<p class="hint">Ex.: “Jarvis, que horas são?” · “timer de 10 segundos” · “lembre que meu nome é…” · “quanto é 15% de 200?” · “lembre-me de ligar amanhã às 9h” · “briefing do dia”</p></div>
+<script src="logic.js"></script><script src="jarvis.js"></script></body></html>

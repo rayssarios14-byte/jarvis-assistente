@@ -11,3 +11,6 @@ hora/data, calculadora simples, timers por voz.
 ## Ligar uma IA (opcional)
 Em `jarvis.js`, a função `onAsk(pergunta)` é plugável: troque o retorno por uma chamada
 ao SEU backend (nunca coloque chave de API no front-end).
+
+## Etapas 0–2 (25/12/2026)
+Auditoria em AUDITORIA.md. PWA (manifest, ícone, service worker, offline básico). Indicadores mic/rede/erro, permissão negada tratada, lembretes locais persistentes com hora marcada ("lembre-me de X amanhã às 9h", "meus lembretes", "cancela lembretes") e briefing do dia local, sem IA. Lembrete dispara com app aberto; notificação só com permissão. Testes: `node tests.js`.

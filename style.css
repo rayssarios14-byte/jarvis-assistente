@@ -5,3 +5,4 @@ h1{letter-spacing:.5em;font-weight:300;margin:0;font-size:20px}#state{color:#7fd
 button{background:#06283d;color:#cfe9ff;border:1px solid #1b6f9e;border-radius:999px;padding:12px 22px;font-size:16px;cursor:pointer}
 input{padding:12px;border-radius:999px;border:1px solid #1b6f9e;background:#04121f;color:#fff;width:min(70vw,420px)}
 .hint{opacity:.6;font-size:13px}#timers{font-size:22px;color:#ffd97f;min-height:28px}
+#statusbar{position:fixed;top:0;left:0;right:0;display:flex;gap:14px;justify-content:center;padding:10px;font-size:13px;color:#9fd8ff;background:linear-gradient(rgba(0,0,0,.6),transparent)}#stErr{color:#ffb3b3}
